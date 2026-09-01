@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,17 +40,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.DeveloperSupportDialog
 import com.example.ui.components.EqualizerDialog
+import com.example.ui.components.ExitConfirmDialog
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.NowPlayingDialog
 import com.example.ui.components.QualitySelectorDialog
@@ -80,7 +86,46 @@ fun MainMusicApp(
 ) {
     val state by viewModel.uiState.collectAsState()
     var selectedNavIndex by remember { mutableIntStateOf(0) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+
+    // Intelligent Back Navigation & Exit Confirmation
+    BackHandler(enabled = true) {
+        when {
+            state.isNowPlayingSheetExpanded -> {
+                viewModel.setNowPlayingExpanded(false)
+            }
+            state.selectedPlaylist != null -> {
+                viewModel.closePlaylistDetail()
+            }
+            state.showCreatePlaylistDialog -> {
+                viewModel.setShowCreatePlaylistDialog(false)
+            }
+            state.showJoinCollabDialog -> {
+                viewModel.setShowJoinCollabDialog(false)
+            }
+            state.showQualitySelectorDialog -> {
+                viewModel.setShowQualitySelector(false)
+            }
+            state.showEqualizerDialog -> {
+                viewModel.setShowEqualizerDialog(false)
+            }
+            state.showDeveloperSupportDialog -> {
+                viewModel.setShowDeveloperSupport(false)
+            }
+            state.showAddToPlaylistDialogForTrack != null -> {
+                viewModel.setShowAddToPlaylistDialog(null)
+            }
+            selectedNavIndex != 0 -> {
+                selectedNavIndex = 0
+            }
+            else -> {
+                // At root Home screen -> Prompt exit confirmation dialog with "Iya" & "Tidak"
+                showExitConfirmDialog = true
+            }
+        }
+    }
 
     val navItems = listOf(
         BottomNavItem("Beranda", Icons.Filled.Home, Icons.Outlined.Home),
@@ -185,8 +230,7 @@ fun MainMusicApp(
                     },
                     onShuffleAllClick = {
                         if (state.selectedPlaylistTracks.isNotEmpty()) {
-                            viewModel.toggleShuffle()
-                            viewModel.playTrack(state.selectedPlaylistTracks.random(), fromQueue = state.selectedPlaylistTracks)
+                            viewModel.shuffleAll(state.selectedPlaylistTracks)
                         }
                     },
                     onToggleFavorite = { track -> viewModel.toggleFavorite(track) },
@@ -217,7 +261,10 @@ fun MainMusicApp(
                         onToggleOfflineMode = { viewModel.toggleOfflineModeOnly() },
                         onSelectGenre = { genre -> viewModel.setSelectedGenre(genre) },
                         onOpenQualitySelector = { viewModel.setShowQualitySelector(true) },
-                        onOpenEqualizer = { viewModel.setShowEqualizerDialog(true) }
+                        onOpenEqualizer = { viewModel.setShowEqualizerDialog(true) },
+                        onShuffleAllClick = { viewModel.shuffleAll(state.tracks) },
+                        onOpenDeveloperSupport = { viewModel.setShowDeveloperSupport(true) },
+                        onOpenExitDialog = { showExitConfirmDialog = true }
                     )
 
                     1 -> SearchScreen(
@@ -228,10 +275,14 @@ fun MainMusicApp(
                         isPlaying = state.isPlaying,
                         isSearchingOnline = state.isSearchingOnline,
                         onSearchQueryChanged = { q -> viewModel.onSearchQueryChanged(q) },
-                        onTrackClick = { track -> viewModel.playTrack(track) },
+                        onTrackClick = { track -> viewModel.playTrack(track, fromQueue = if (state.searchResults.isNotEmpty()) state.searchResults else state.tracks) },
                         onFavoriteClick = { track -> viewModel.toggleFavorite(track) },
                         onDownloadClick = { track -> viewModel.toggleTrackDownload(track) },
-                        onOptionsClick = { track -> viewModel.setShowAddToPlaylistDialog(track) }
+                        onOptionsClick = { track -> viewModel.setShowAddToPlaylistDialog(track) },
+                        onShuffleResultsClick = {
+                            val pool = if (state.searchResults.isNotEmpty()) state.searchResults else state.tracks
+                            viewModel.shuffleAll(pool)
+                        }
                     )
 
                     2 -> AiDjScreen(
@@ -265,7 +316,18 @@ fun MainMusicApp(
                                 viewModel.playTrack(state.downloadedTracks.first(), fromQueue = state.downloadedTracks)
                             }
                         },
-                        onToggleOfflineMode = { viewModel.toggleOfflineModeOnly() }
+                        onToggleOfflineMode = { viewModel.toggleOfflineModeOnly() },
+                        onShuffleFavoritesClick = {
+                            if (state.favoriteTracks.isNotEmpty()) {
+                                viewModel.shuffleAll(state.favoriteTracks)
+                            }
+                        },
+                        onShuffleDownloadsClick = {
+                            if (state.downloadedTracks.isNotEmpty()) {
+                                viewModel.shuffleAll(state.downloadedTracks)
+                            }
+                        },
+                        onOpenDeveloperSupport = { viewModel.setShowDeveloperSupport(true) }
                     )
                 }
             }
@@ -351,6 +413,35 @@ fun MainMusicApp(
                 viewModel.addTrackToPlaylist(playlist.id, state.showAddToPlaylistDialogForTrack!!.id)
             },
             onDismiss = { viewModel.setShowAddToPlaylistDialog(null) }
+        )
+    }
+
+    // Dialog: Developer Support & Contact Links
+    if (state.showDeveloperSupportDialog) {
+        DeveloperSupportDialog(
+            onDismiss = { dontShowAgain ->
+                viewModel.dismissDeveloperSupport(dontShowAgain)
+            }
+        )
+    }
+
+    // Dialog: Exit Confirmation with Iya & Tidak (Continuous Background Music Playback)
+    if (showExitConfirmDialog) {
+        ExitConfirmDialog(
+            currentTrack = state.currentTrack,
+            isPlaying = state.isPlaying,
+            onDismiss = {
+                showExitConfirmDialog = false
+            },
+            onConfirmExit = { keepPlayingInBackground ->
+                showExitConfirmDialog = false
+                if (!keepPlayingInBackground) {
+                    viewModel.playerEngine.pause()
+                    com.example.player.MusicPlaybackService.stopService(context)
+                }
+                val activity = context as? Activity
+                activity?.moveTaskToBack(true)
+            }
         )
     }
 }

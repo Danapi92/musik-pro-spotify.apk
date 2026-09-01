@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,6 +80,7 @@ fun SearchScreen(
     onFavoriteClick: (Track) -> Unit,
     onDownloadClick: (Track) -> Unit,
     onOptionsClick: (Track) -> Unit,
+    onShuffleResultsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val popularArtists = listOf(
@@ -261,13 +263,46 @@ fun SearchScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Hasil Musik Online & Lokal (${searchResults.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
-                        )
-                        if (isSearchingOnline) {
+                        Column {
+                            Text(
+                                text = "Hasil Musik Online & Lokal",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "${searchResults.size} lagu ditemukan",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        }
+
+                        if (searchResults.isNotEmpty()) {
+                            Surface(
+                                color = SpotifyGreen.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.clickable { onShuffleResultsClick() }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Shuffle,
+                                        contentDescription = "Putar Acak",
+                                        tint = SpotifyGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Putar Acak",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SpotifyGreen
+                                    )
+                                }
+                            }
+                        } else if (isSearchingOnline) {
                             Text(
                                 text = "Mencari...",
                                 style = MaterialTheme.typography.bodySmall,

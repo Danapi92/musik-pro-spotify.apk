@@ -9,6 +9,7 @@ import com.example.data.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,13 +33,29 @@ enum class EqualizerPreset(val title: String, val bassGain: Float, val midGain: 
     NIGHT_LOFI("Warm Lofi Tape", 1.2f, 0.8f, 0.7f)
 }
 
-class AudioPlayerEngine(private val scope: CoroutineScope) {
+class AudioPlayerEngine(
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+) {
+
+    companion object {
+        @Volatile
+        private var INSTANCE: AudioPlayerEngine? = null
+
+        fun getInstance(): AudioPlayerEngine {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: AudioPlayerEngine().also { INSTANCE = it }
+            }
+        }
+    }
 
     private var audioTrack: AudioTrack? = null
     private var mediaPlayer: MediaPlayer? = null
     private var synthJob: Job? = null
+    private var mediaPlayerJob: Job? = null
     private var playbackProgressJob: Job? = null
+    private var visualizerJob: Job? = null
     private var isUsingMediaPlayer: Boolean = false
+    @Volatile private var isPlayRequested: Boolean = false
 
     private val sampleRate = 44100
     private val bufferSize = AudioTrack.getMinBufferSize(
@@ -80,6 +97,8 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
 
     private var playbackQueue = mutableListOf<Track>()
     private var currentIndex = 0
+    private var shuffledIndices = mutableListOf<Int>()
+    private var shuffleIndexPointer = 0
 
     init {
         initAudioTrack()
@@ -109,6 +128,35 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
         }
     }
 
+    private fun rebuildShuffleQueue(size: Int, startingIndex: Int = 0) {
+        if (size <= 0) {
+            shuffledIndices.clear()
+            shuffleIndexPointer = 0
+            return
+        }
+        val remaining = (0 until size).filter { it != startingIndex }.shuffled()
+        shuffledIndices = (listOf(startingIndex) + remaining).toMutableList()
+        shuffleIndexPointer = 0
+    }
+
+    fun prepareQueue(tracks: List<Track>, startTrackId: String? = null) {
+        if (tracks.isEmpty()) return
+        playbackQueue = tracks.toMutableList()
+        val index = if (startTrackId != null) {
+            tracks.indexOfFirst { it.id == startTrackId }.coerceAtLeast(0)
+        } else 0
+        currentIndex = index
+        rebuildShuffleQueue(playbackQueue.size, currentIndex)
+        val track = playbackQueue[currentIndex]
+        _currentTrack.value = track
+        val fullDurationMs = (track.durationSeconds * 1000L).coerceAtLeast(180_000L)
+        _durationMs.value = fullDurationMs
+        _currentPositionMs.value = 0L
+        _currentQuality.value = track.quality
+        _isPlaying.value = false
+        isPlayRequested = false
+    }
+
     fun setQueue(tracks: List<Track>, startTrackId: String? = null) {
         if (tracks.isEmpty()) return
         playbackQueue = tracks.toMutableList()
@@ -116,34 +164,57 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
             tracks.indexOfFirst { it.id == startTrackId }.coerceAtLeast(0)
         } else 0
         currentIndex = index
+        rebuildShuffleQueue(playbackQueue.size, currentIndex)
+        playTrack(playbackQueue[currentIndex])
+    }
+
+    fun shuffleAll(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        playbackQueue = tracks.toMutableList()
+        _isShuffle.value = true
+        val randomStartIndex = (playbackQueue.indices).random()
+        currentIndex = randomStartIndex
+        rebuildShuffleQueue(playbackQueue.size, currentIndex)
         playTrack(playbackQueue[currentIndex])
     }
 
     fun playTrack(track: Track) {
         _currentTrack.value = track
-        _durationMs.value = (track.durationSeconds * 1000L).coerceAtLeast(30_000L)
+        val fullDurationMs = (track.durationSeconds * 1000L).coerceAtLeast(180_000L)
+        _durationMs.value = fullDurationMs
         _currentPositionMs.value = 0L
         _currentQuality.value = track.quality
+        isPlayRequested = true
+        _isPlaying.value = true
 
         stopAllPlayers()
 
         if (!track.audioUrl.isNullOrBlank()) {
-            startOnlineStreamPlayback(track)
+            startOnlineStreamPlayback(track, startFromMs = 0L, fullDurationMs = fullDurationMs)
         } else {
-            startSynthesizedPlayback(track)
+            startSynthesizedPlayback(track, startFromMs = 0L, fullDurationMs = fullDurationMs)
         }
     }
 
-    private fun startOnlineStreamPlayback(track: Track, startFromMs: Long = 0L) {
+    private fun startOnlineStreamPlayback(track: Track, startFromMs: Long = 0L, fullDurationMs: Long = 180_000L) {
         isUsingMediaPlayer = true
+        isPlayRequested = true
         _isPlaying.value = true
+        _durationMs.value = fullDurationMs
+        _currentPositionMs.value = startFromMs
+        mediaPlayerJob?.cancel()
         synthJob?.cancel()
         playbackProgressJob?.cancel()
 
-        scope.launch(Dispatchers.IO) {
+        mediaPlayerJob = scope.launch(Dispatchers.IO) {
             try {
-                mediaPlayer?.release()
-                mediaPlayer = MediaPlayer().apply {
+                try {
+                    mediaPlayer?.stop()
+                    mediaPlayer?.release()
+                } catch (e: Exception) { }
+                mediaPlayer = null
+
+                val newPlayer = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -152,41 +223,66 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
                     )
                     setDataSource(track.audioUrl)
                     setOnPreparedListener { mp ->
-                        if (startFromMs > 0) {
-                            mp.seekTo(startFromMs.toInt())
+                        if (!isPlayRequested) {
+                            try {
+                                mp.pause()
+                            } catch (e: Exception) { }
+                            return@setOnPreparedListener
                         }
-                        if (mp.duration > 0) {
-                            _durationMs.value = mp.duration.toLong()
+                        try {
+                            if (startFromMs > 0 && mp.duration > 0) {
+                                val streamSeek = (startFromMs % mp.duration).toInt()
+                                mp.seekTo(streamSeek)
+                            }
+                            mp.start()
+                            _isPlaying.value = true
+                            startVisualizerLoop()
+                        } catch (e: Exception) {
+                            scope.launch(Dispatchers.Main) {
+                                startSynthesizedPlayback(track, _currentPositionMs.value, fullDurationMs)
+                            }
                         }
-                        mp.start()
-                        _isPlaying.value = true
-                        startVisualizerLoop()
                     }
-                    setOnCompletionListener {
-                        if (_repeatMode.value == RepeatMode.ONE) {
-                            seekTo(0L)
-                            start()
-                        } else if (_repeatMode.value != RepeatMode.OFF) {
-                            next()
+                    setOnCompletionListener { mp ->
+                        if (_currentPositionMs.value + 1000L < _durationMs.value) {
+                            try {
+                                mp.seekTo(0)
+                                mp.start()
+                            } catch (e: Exception) {
+                                startOnlineStreamPlayback(track, _currentPositionMs.value, fullDurationMs)
+                            }
                         } else {
-                            _isPlaying.value = false
+                            scope.launch(Dispatchers.Main) {
+                                if (_repeatMode.value == RepeatMode.ONE) {
+                                    seekTo(0L)
+                                    resume()
+                                } else if (_repeatMode.value != RepeatMode.OFF) {
+                                    next()
+                                } else {
+                                    pause()
+                                }
+                            }
                         }
                     }
-                    setOnErrorListener { _, _, _ ->
-                        // Fallback to synthesizer if online stream fails
+                    setOnErrorListener { mp, _, _ ->
+                        try {
+                            mp.reset()
+                            mp.release()
+                        } catch (e: Exception) { }
+                        mediaPlayer = null
                         scope.launch(Dispatchers.Main) {
-                            startSynthesizedPlayback(track, startFromMs)
+                            startSynthesizedPlayback(track, _currentPositionMs.value, fullDurationMs)
                         }
                         true
                     }
                     prepareAsync()
                 }
+                mediaPlayer = newPlayer
 
-                startProgressTrackingLoop()
+                startProgressTrackingLoop(fullDurationMs)
             } catch (e: Exception) {
-                // Fallback to synthesized playback
                 withContext(Dispatchers.Main) {
-                    startSynthesizedPlayback(track, startFromMs)
+                    startSynthesizedPlayback(track, startFromMs, fullDurationMs)
                 }
             }
         }
@@ -201,37 +297,53 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
     }
 
     fun pause() {
+        isPlayRequested = false
         _isPlaying.value = false
         playbackProgressJob?.cancel()
         synthJob?.cancel()
-        try {
-            if (isUsingMediaPlayer && mediaPlayer?.isPlaying == true) {
-                mediaPlayer?.pause()
-            }
-            audioTrack?.pause()
-        } catch (e: Exception) { }
+        visualizerJob?.cancel()
+        _visualizerFrequencies.value = FloatArray(16) { 0.05f }
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (isUsingMediaPlayer && mediaPlayer?.isPlaying == true) {
+                    mediaPlayer?.pause()
+                }
+            } catch (e: Exception) { }
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+            } catch (e: Exception) { }
+        }
     }
 
     fun resume() {
         val track = _currentTrack.value ?: return
+        isPlayRequested = true
         _isPlaying.value = true
+        val fullDurationMs = _durationMs.value
+
         if (isUsingMediaPlayer && mediaPlayer != null) {
-            try {
-                mediaPlayer?.start()
-                startProgressTrackingLoop()
-                startVisualizerLoop()
-            } catch (e: Exception) {
-                if (!track.audioUrl.isNullOrBlank()) {
-                    startOnlineStreamPlayback(track, _currentPositionMs.value)
-                } else {
-                    startSynthesizedPlayback(track, _currentPositionMs.value)
+            scope.launch(Dispatchers.IO) {
+                try {
+                    mediaPlayer?.start()
+                    startProgressTrackingLoop(fullDurationMs)
+                    startVisualizerLoop()
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        if (!track.audioUrl.isNullOrBlank()) {
+                            startOnlineStreamPlayback(track, _currentPositionMs.value, fullDurationMs)
+                        } else {
+                            startSynthesizedPlayback(track, _currentPositionMs.value, fullDurationMs)
+                        }
+                    }
                 }
             }
         } else {
             if (!track.audioUrl.isNullOrBlank()) {
-                startOnlineStreamPlayback(track, _currentPositionMs.value)
+                startOnlineStreamPlayback(track, _currentPositionMs.value, fullDurationMs)
             } else {
-                startSynthesizedPlayback(track, startFromMs = _currentPositionMs.value)
+                startSynthesizedPlayback(track, startFromMs = _currentPositionMs.value, fullDurationMs = fullDurationMs)
             }
         }
     }
@@ -241,7 +353,9 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
         _currentPositionMs.value = clamped
         if (isUsingMediaPlayer && mediaPlayer != null) {
             try {
-                mediaPlayer?.seekTo(clamped.toInt())
+                val streamDur = mediaPlayer?.duration?.takeIf { it > 0 } ?: 30000
+                val streamSeek = (clamped % streamDur).toInt()
+                mediaPlayer?.seekTo(streamSeek)
             } catch (e: Exception) { }
         }
     }
@@ -253,8 +367,18 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
             resume()
             return
         }
+
         if (_isShuffle.value) {
-            currentIndex = (playbackQueue.indices).random()
+            if (shuffledIndices.isEmpty() || shuffledIndices.size != playbackQueue.size) {
+                rebuildShuffleQueue(playbackQueue.size, currentIndex)
+            }
+            shuffleIndexPointer++
+            if (shuffleIndexPointer >= shuffledIndices.size) {
+                // Re-shuffle for continuous infinite random playback
+                rebuildShuffleQueue(playbackQueue.size)
+                shuffleIndexPointer = 0
+            }
+            currentIndex = shuffledIndices[shuffleIndexPointer].coerceIn(0, playbackQueue.size - 1)
         } else {
             currentIndex = (currentIndex + 1) % playbackQueue.size
         }
@@ -263,16 +387,25 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
 
     fun previous() {
         if (playbackQueue.isEmpty()) return
-        if (_currentPositionMs.value > 3000L) {
+        if (_currentPositionMs.value > 4000L) {
             seekTo(0L)
             return
         }
-        currentIndex = if (currentIndex - 1 < 0) playbackQueue.size - 1 else currentIndex - 1
+
+        if (_isShuffle.value && shuffledIndices.isNotEmpty()) {
+            shuffleIndexPointer = if (shuffleIndexPointer - 1 < 0) shuffledIndices.size - 1 else shuffleIndexPointer - 1
+            currentIndex = shuffledIndices[shuffleIndexPointer].coerceIn(0, playbackQueue.size - 1)
+        } else {
+            currentIndex = if (currentIndex - 1 < 0) playbackQueue.size - 1 else currentIndex - 1
+        }
         playTrack(playbackQueue[currentIndex])
     }
 
     fun toggleShuffle() {
         _isShuffle.value = !_isShuffle.value
+        if (_isShuffle.value) {
+            rebuildShuffleQueue(playbackQueue.size, currentIndex)
+        }
     }
 
     fun cycleRepeatMode() {
@@ -301,8 +434,10 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
     }
 
     private fun stopAllPlayers() {
+        mediaPlayerJob?.cancel()
         playbackProgressJob?.cancel()
         synthJob?.cancel()
+        visualizerJob?.cancel()
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()
@@ -310,45 +445,39 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
         } catch (e: Exception) { }
         try {
             audioTrack?.pause()
+            audioTrack?.flush()
         } catch (e: Exception) { }
     }
 
-    private fun startProgressTrackingLoop() {
+    private fun startProgressTrackingLoop(fullDurationMs: Long = 180_000L) {
         playbackProgressJob?.cancel()
         playbackProgressJob = scope.launch(Dispatchers.Default) {
-            val stepMs = 150L
-            while (isActive && _isPlaying.value) {
+            val stepMs = 200L
+            while (isActive && _isPlaying.value && isPlayRequested) {
                 delay(stepMs)
-                if (isUsingMediaPlayer && mediaPlayer != null) {
-                    try {
-                        val current = mediaPlayer?.currentPosition?.toLong() ?: 0L
-                        val total = mediaPlayer?.duration?.toLong() ?: _durationMs.value
-                        if (total > 0) _durationMs.value = total
-                        _currentPositionMs.value = current.coerceIn(0L, _durationMs.value)
-                    } catch (e: Exception) { }
-                } else {
-                    val newPos = _currentPositionMs.value + (stepMs * _playbackSpeed.value).toLong()
-                    if (newPos >= _durationMs.value) {
-                        _currentPositionMs.value = _durationMs.value
+                val newPos = _currentPositionMs.value + (stepMs * _playbackSpeed.value).toLong()
+                if (newPos >= _durationMs.value) {
+                    _currentPositionMs.value = _durationMs.value
+                    withContext(Dispatchers.Main) {
                         if (_repeatMode.value != RepeatMode.OFF) {
                             next()
                         } else {
                             pause()
                         }
-                        break
-                    } else {
-                        _currentPositionMs.value = newPos
                     }
+                    break
+                } else {
+                    _currentPositionMs.value = newPos
                 }
             }
         }
     }
 
     private fun startVisualizerLoop() {
-        synthJob?.cancel()
-        synthJob = scope.launch(Dispatchers.Default) {
+        visualizerJob?.cancel()
+        visualizerJob = scope.launch(Dispatchers.Default) {
             var phase = 0.0
-            while (isActive && _isPlaying.value) {
+            while (isActive && _isPlaying.value && isPlayRequested) {
                 delay(60)
                 phase += 0.2
                 val freqs = FloatArray(16)
@@ -366,14 +495,16 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
         }
     }
 
-    private fun startSynthesizedPlayback(track: Track, startFromMs: Long = 0L) {
+    private fun startSynthesizedPlayback(track: Track, startFromMs: Long = 0L, fullDurationMs: Long = 180_000L) {
         isUsingMediaPlayer = false
+        isPlayRequested = true
         synthJob?.cancel()
         playbackProgressJob?.cancel()
         _isPlaying.value = true
+        _durationMs.value = fullDurationMs
         _currentPositionMs.value = startFromMs
 
-        startProgressTrackingLoop()
+        startProgressTrackingLoop(fullDurationMs)
 
         synthJob = scope.launch(Dispatchers.Default) {
             try {
@@ -401,7 +532,7 @@ class AudioPlayerEngine(private val scope: CoroutineScope) {
                 val bassBoost = eq.bassGain
                 val trebleBoost = eq.trebleGain
 
-                while (isActive && _isPlaying.value) {
+                while (isActive && _isPlaying.value && isPlayRequested) {
                     val currentChordFreq = chordNotes[noteIndex % chordNotes.size]
 
                     for (i in 0 until numSamples step 2) {

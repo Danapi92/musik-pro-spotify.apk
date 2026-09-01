@@ -55,6 +55,7 @@ data class MusicUiState(
     val showJoinCollabDialog: Boolean = false,
     val showQualitySelectorDialog: Boolean = false,
     val showEqualizerDialog: Boolean = false,
+    val showDeveloperSupportDialog: Boolean = false,
     val showAddToPlaylistDialogForTrack: Track? = null,
     val snackbarMessage: String? = null
 )

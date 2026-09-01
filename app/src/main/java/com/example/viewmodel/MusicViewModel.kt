@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
@@ -25,7 +26,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getDatabase(application)
     private val repository = MusicRepository(database, viewModelScope)
-    val playerEngine = AudioPlayerEngine(viewModelScope)
+    val playerEngine = AudioPlayerEngine.getInstance()
+    private val sharedPrefs = application.getSharedPreferences("harmoniq_prefs", Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(MusicUiState())
     val uiState: StateFlow<MusicUiState> = _uiState.asStateFlow()
@@ -34,8 +36,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
 
     init {
+        checkFirstLaunchDeveloperSupport()
         observeRepositoryData()
         observeAudioEngine()
+    }
+
+    private fun checkFirstLaunchDeveloperSupport() {
+        val hasShown = sharedPrefs.getBoolean("developer_support_first_shown", false)
+        if (!hasShown) {
+            _uiState.update { it.copy(showDeveloperSupportDialog = true) }
+        }
     }
 
     private fun observeRepositoryData() {
@@ -43,8 +53,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             repository.allTracks.collectLatest { tracks ->
                 _uiState.update { it.copy(tracks = tracks) }
                 if (_uiState.value.currentTrack == null && tracks.isNotEmpty()) {
-                    playerEngine.setQueue(tracks, tracks.first().id)
-                    playerEngine.pause() // Keep paused initially
+                    playerEngine.prepareQueue(tracks, tracks.first().id)
                 }
             }
         }
@@ -83,6 +92,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             playerEngine.isPlaying.collectLatest { playing ->
                 _uiState.update { it.copy(isPlaying = playing) }
+                if (playing) {
+                    com.example.player.MusicPlaybackService.startService(getApplication())
+                }
             }
         }
         viewModelScope.launch {
@@ -147,6 +159,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleShuffle() {
         playerEngine.toggleShuffle()
+        val isNowShuffled = playerEngine.isShuffle.value
+        _uiState.update {
+            it.copy(
+                snackbarMessage = if (isNowShuffled) "🔀 Mode Acak Aktif: Lagu akan berpindah secara acak" else "➡️ Mode Acak Mati: Pemutaran berurutan"
+            )
+        }
+    }
+
+    fun shuffleAll(customTracks: List<Track>? = null) {
+        val pool = customTracks ?: (if (_uiState.value.searchResults.isNotEmpty()) _uiState.value.searchResults else _uiState.value.tracks)
+        if (pool.isEmpty()) return
+        playerEngine.shuffleAll(pool)
+        _uiState.update {
+            it.copy(
+                snackbarMessage = "🔀 Memutar ${pool.size} lagu secara acak (Shuffle All)"
+            )
+        }
     }
 
     fun cycleRepeatMode() {
@@ -474,6 +503,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowAddToPlaylistDialog(track: Track?) {
         _uiState.update { it.copy(showAddToPlaylistDialogForTrack = track) }
+    }
+
+    fun setShowDeveloperSupport(show: Boolean) {
+        _uiState.update { it.copy(showDeveloperSupportDialog = show) }
+    }
+
+    fun dismissDeveloperSupport(dontShowAgain: Boolean) {
+        _uiState.update { it.copy(showDeveloperSupportDialog = false) }
+        sharedPrefs.edit().putBoolean("developer_support_first_shown", true).apply()
+        if (dontShowAgain) {
+            sharedPrefs.edit().putBoolean("developer_support_never_show_startup", true).apply()
+        }
     }
 
     fun clearSnackbar() {

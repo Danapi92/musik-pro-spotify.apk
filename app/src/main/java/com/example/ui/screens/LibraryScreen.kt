@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,6 +86,9 @@ fun LibraryScreen(
     onOpenFavoritesClick: () -> Unit,
     onOpenDownloadsClick: () -> Unit,
     onToggleOfflineMode: () -> Unit,
+    onShuffleFavoritesClick: () -> Unit = {},
+    onShuffleDownloadsClick: () -> Unit = {},
+    onOpenDeveloperSupport: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember { mutableStateOf("Semua") }
@@ -137,11 +142,18 @@ fun LibraryScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onOpenDeveloperSupport) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Dukungan Developer",
+                            tint = SpotifyGreen
+                        )
+                    }
                     IconButton(onClick = onJoinCollabClick) {
                         Icon(
                             imageVector = Icons.Default.GroupAdd,
                             contentDescription = "Gabung Room",
-                            tint = SpotifyGreen
+                            tint = TextSecondary
                         )
                     }
                     IconButton(onClick = onCreatePlaylistClick) {
@@ -238,7 +250,7 @@ fun LibraryScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
+                            .size(56.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(
                                 Brush.linearGradient(
@@ -265,10 +277,24 @@ fun LibraryScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "${favoriteTracks.size} lagu favorit • Auto Sinkron",
+                            text = "${favoriteTracks.size} lagu favorit",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
+                    }
+
+                    if (favoriteTracks.isNotEmpty()) {
+                        IconButton(
+                            onClick = onShuffleFavoritesClick,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Acak Lagu Favorit",
+                                tint = SpotifyGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     Icon(
@@ -342,6 +368,20 @@ fun LibraryScreen(
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
+                    }
+
+                    if (downloadedTracks.isNotEmpty()) {
+                        IconButton(
+                            onClick = onShuffleDownloadsClick,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Acak Lagu Terunduh",
+                                tint = SpotifyGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -428,6 +468,67 @@ fun LibraryScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Developer Support Banner Card
+        item {
+            Spacer(modifier = Modifier.height(16.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onOpenDeveloperSupport() },
+                color = SurfaceCard,
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, SpotifyGreen.copy(alpha = 0.3f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(SpotifyGreen.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Developer Support",
+                            tint = SpotifyGreen,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Info & Kontak Developer",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Li Muchen Technology & Danapi Irawan",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SpotifyGreen,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Icon(
+                        imageVector = Icons.Default.ArrowForward,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

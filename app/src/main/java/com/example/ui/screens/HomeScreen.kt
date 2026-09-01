@@ -25,11 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,6 +94,9 @@ fun HomeScreen(
     onSelectGenre: (String?) -> Unit,
     onOpenQualitySelector: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onShuffleAllClick: () -> Unit = {},
+    onOpenDeveloperSupport: () -> Unit = {},
+    onOpenExitDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -123,99 +129,170 @@ fun HomeScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                SpotifyGreen.copy(alpha = 0.25f),
+                                SpotifyGreen.copy(alpha = 0.20f),
                                 ObsidianBlack
                             )
                         )
                     )
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp)
             ) {
                 Column {
+                    // Top Row: Greeting + Action Buttons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = greeting,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(top = 2.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isOfflineOnly) HiFiGold else SpotifyGreen)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (isOfflineOnly) "Mode Offline: FLAC Terunduh" else "Streaming Lossless Hi-Fi",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isOfflineOnly) HiFiGold else SpotifyGreen,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
+                        Text(
+                            text = greeting,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Offline Mode Switch
-                            IconButton(onClick = onToggleOfflineMode) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            // Quick Shuffle All
+                            IconButton(
+                                onClick = onShuffleAllClick,
+                                modifier = Modifier.size(36.dp)
+                            ) {
                                 Icon(
-                                    imageVector = if (isOfflineOnly) Icons.Default.CloudOff else Icons.Default.Wifi,
-                                    contentDescription = "Toggle Offline Mode",
-                                    tint = if (isOfflineOnly) HiFiGold else TextMuted
+                                    imageVector = Icons.Default.Shuffle,
+                                    contentDescription = "Acak Semua Lagu",
+                                    tint = SpotifyGreen,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
 
                             // Equalizer
-                            IconButton(onClick = onOpenEqualizer) {
+                            IconButton(
+                                onClick = onOpenEqualizer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.GraphicEq,
                                     contentDescription = "Equalizer",
-                                    tint = SpotifyGreen
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
 
-                            // Audio Quality Selector Badge
-                            Surface(
-                                color = SurfaceCard,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.clickable { onOpenQualitySelector() }
+                            // Offline Mode Switch
+                            IconButton(
+                                onClick = onToggleOfflineMode,
+                                modifier = Modifier.size(36.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.HighQuality,
-                                        contentDescription = null,
-                                        tint = FlacBlue,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = audioQuality.badgeLabel,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = FlacBlue
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (isOfflineOnly) Icons.Default.CloudOff else Icons.Default.Wifi,
+                                    contentDescription = "Toggle Offline Mode",
+                                    tint = if (isOfflineOnly) HiFiGold else TextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Developer Info / Support Button
+                            IconButton(
+                                onClick = onOpenDeveloperSupport,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Info,
+                                    contentDescription = "Info Developer",
+                                    tint = SpotifyGreen,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Exit App Button
+                            IconButton(
+                                onClick = onOpenExitDialog,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PowerSettingsNew,
+                                    contentDescription = "Keluar Aplikasi",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Sub-row: Streaming Status & Quality Pill Selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Streaming status
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SurfaceCard.copy(alpha = 0.7f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isOfflineOnly) HiFiGold else SpotifyGreen)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isOfflineOnly) "Mode Offline" else "Lossless Hi-Fi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isOfflineOnly) HiFiGold else SpotifyGreen,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        // Audio Quality Selector Badge
+                        Surface(
+                            color = SurfaceCard,
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, FlacBlue.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenQualitySelector() }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.HighQuality,
+                                    contentDescription = null,
+                                    tint = FlacBlue,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = audioQuality.displayName,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = FlacBlue,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Genre Filter Chips
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp)
+                        contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
                         items(genres) { genre ->
                             val isSelected = (selectedGenre == null && genre == "Semua") || selectedGenre == genre
@@ -524,17 +601,44 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Lagu Kualitas Studio FLAC",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "${displayedTracks.size} Lagu",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
-                )
+                Column {
+                    Text(
+                        text = "Lagu Kualitas Studio FLAC",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "${displayedTracks.size} Lagu Tersedia",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                }
+
+                Surface(
+                    color = SpotifyGreen.copy(alpha = 0.15f),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.clickable { onShuffleAllClick() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Shuffle,
+                            contentDescription = "Putar Acak",
+                            tint = SpotifyGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Putar Acak",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SpotifyGreen
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
         }

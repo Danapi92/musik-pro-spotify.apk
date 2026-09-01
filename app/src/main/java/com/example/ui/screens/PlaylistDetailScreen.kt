@@ -308,13 +308,31 @@ fun PlaylistDetailScreen(
                         )
                     }
 
-                    IconButton(onClick = onShuffleAllClick) {
-                        Icon(
-                            imageVector = Icons.Default.Shuffle,
-                            contentDescription = "Acak Semua",
-                            tint = TextMuted,
-                            modifier = Modifier.size(24.dp)
-                        )
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Surface(
+                        color = SurfaceCard,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.clickable { onShuffleAllClick() }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Acak Semua",
+                                tint = SpotifyGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Putar Acak",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        }
                     }
                 }
 
