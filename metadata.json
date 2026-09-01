@@ -1,0 +1,6 @@
+{
+  "name": "Harmoniq",
+  "description": "Aplikasi streaming musik Spotify-style dengan playlist kolaboratif real-time, pemutaran audio lossless offline, AI smart DJ music recommendations, dan kustom cover dari galeri.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

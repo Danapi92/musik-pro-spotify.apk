@@ -1,0 +1,482 @@
+package com.example.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.AppDatabase
+import com.example.data.model.AiMusicRecommendation
+import com.example.data.model.AudioQuality
+import com.example.data.model.Playlist
+import com.example.data.model.Track
+import com.example.data.remote.GeminiClient
+import com.example.data.repository.MusicRepository
+import com.example.player.AudioPlayerEngine
+import com.example.player.EqualizerPreset
+import com.example.player.RepeatMode
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class MusicViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = AppDatabase.getDatabase(application)
+    private val repository = MusicRepository(database, viewModelScope)
+    val playerEngine = AudioPlayerEngine(viewModelScope)
+
+    private val _uiState = MutableStateFlow(MusicUiState())
+    val uiState: StateFlow<MusicUiState> = _uiState.asStateFlow()
+
+    private var playlistObserverJob: Job? = null
+    private var searchJob: Job? = null
+
+    init {
+        observeRepositoryData()
+        observeAudioEngine()
+    }
+
+    private fun observeRepositoryData() {
+        viewModelScope.launch {
+            repository.allTracks.collectLatest { tracks ->
+                _uiState.update { it.copy(tracks = tracks) }
+                if (_uiState.value.currentTrack == null && tracks.isNotEmpty()) {
+                    playerEngine.setQueue(tracks, tracks.first().id)
+                    playerEngine.pause() // Keep paused initially
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.downloadedTracks.collectLatest { downloaded ->
+                _uiState.update { it.copy(downloadedTracks = downloaded) }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.favoriteTracks.collectLatest { favs ->
+                _uiState.update { it.copy(favoriteTracks = favs) }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.allPlaylists.collectLatest { playlists ->
+                _uiState.update { it.copy(playlists = playlists) }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.collaborativePlaylists.collectLatest { collabs ->
+                _uiState.update { it.copy(collaborativePlaylists = collabs) }
+            }
+        }
+    }
+
+    private fun observeAudioEngine() {
+        viewModelScope.launch {
+            playerEngine.currentTrack.collectLatest { track ->
+                _uiState.update { it.copy(currentTrack = track) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.isPlaying.collectLatest { playing ->
+                _uiState.update { it.copy(isPlaying = playing) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.currentPositionMs.collectLatest { pos ->
+                _uiState.update { it.copy(currentPositionMs = pos) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.durationMs.collectLatest { dur ->
+                _uiState.update { it.copy(durationMs = dur) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.isShuffle.collectLatest { shuffle ->
+                _uiState.update { it.copy(isShuffle = shuffle) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.repeatMode.collectLatest { mode ->
+                _uiState.update { it.copy(repeatMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.playbackSpeed.collectLatest { speed ->
+                _uiState.update { it.copy(playbackSpeed = speed) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.currentQuality.collectLatest { quality ->
+                _uiState.update { it.copy(audioQuality = quality) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.equalizerPreset.collectLatest { eq ->
+                _uiState.update { it.copy(equalizerPreset = eq) }
+            }
+        }
+        viewModelScope.launch {
+            playerEngine.visualizerFrequencies.collectLatest { freqs ->
+                _uiState.update { it.copy(visualizerFrequencies = freqs) }
+            }
+        }
+    }
+
+    // --- Audio Control Functions ---
+
+    fun playTrack(track: Track, fromQueue: List<Track>? = null) {
+        val queue = fromQueue ?: _uiState.value.tracks
+        playerEngine.setQueue(queue, track.id)
+    }
+
+    fun togglePlayPause() {
+        playerEngine.togglePlayPause()
+    }
+
+    fun nextTrack() {
+        playerEngine.next()
+    }
+
+    fun previousTrack() {
+        playerEngine.previous()
+    }
+
+    fun seekTo(positionMs: Long) {
+        playerEngine.seekTo(positionMs)
+    }
+
+    fun toggleShuffle() {
+        playerEngine.toggleShuffle()
+    }
+
+    fun cycleRepeatMode() {
+        playerEngine.cycleRepeatMode()
+    }
+
+    fun setQuality(quality: AudioQuality) {
+        playerEngine.setQuality(quality)
+        _uiState.update { it.copy(showQualitySelectorDialog = false, snackbarMessage = "Kualitas audio diubah ke ${quality.displayName}") }
+    }
+
+    fun setEqualizer(preset: EqualizerPreset) {
+        playerEngine.setEqualizer(preset)
+        _uiState.update { it.copy(showEqualizerDialog = false, snackbarMessage = "Preset Equalizer: ${preset.title}") }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        playerEngine.setPlaybackSpeed(speed)
+    }
+
+    fun setNowPlayingExpanded(expanded: Boolean) {
+        _uiState.update { it.copy(isNowPlayingSheetExpanded = expanded) }
+    }
+
+    fun setNowPlayingTab(tabIndex: Int) {
+        _uiState.update { it.copy(activeNowPlayingTab = tabIndex) }
+        if (tabIndex == 3) {
+            // Load AI Insight for current track
+            loadSongInsight()
+        }
+    }
+
+    // --- Search & Filter ---
+
+    fun onSearchQueryChanged(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _uiState.update { it.copy(searchResults = emptyList()) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            repository.searchTracks(query).collectLatest { results ->
+                _uiState.update { it.copy(searchResults = results) }
+            }
+        }
+    }
+
+    fun setSelectedGenre(genre: String?) {
+        _uiState.update { it.copy(selectedGenre = genre) }
+    }
+
+    fun toggleOfflineModeOnly() {
+        _uiState.update {
+            val nextState = !it.isOfflineModeOnly
+            it.copy(
+                isOfflineModeOnly = nextState,
+                snackbarMessage = if (nextState) "Mode Offline Aktif: Menampilkan lagu yang sudah diunduh" else "Mode Online Aktif"
+            )
+        }
+    }
+
+    // --- Playlist & Collaborative Session ---
+
+    fun openPlaylistDetail(playlist: Playlist) {
+        _uiState.update { it.copy(selectedPlaylist = playlist) }
+        playlistObserverJob?.cancel()
+        playlistObserverJob = viewModelScope.launch {
+            launch {
+                repository.getTracksForPlaylist(playlist.id).collectLatest { tracks ->
+                    _uiState.update { it.copy(selectedPlaylistTracks = tracks) }
+                }
+            }
+            if (playlist.isCollaborative) {
+                launch {
+                    repository.getCollaboratorsForPlaylist(playlist.id).collectLatest { collabs ->
+                        _uiState.update { it.copy(selectedPlaylistCollaborators = collabs) }
+                    }
+                }
+                launch {
+                    repository.getEventsForPlaylist(playlist.id).collectLatest { events ->
+                        _uiState.update { it.copy(selectedPlaylistEvents = events) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun closePlaylistDetail() {
+        playlistObserverJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedPlaylist = null,
+                selectedPlaylistTracks = emptyList(),
+                selectedPlaylistCollaborators = emptyList(),
+                selectedPlaylistEvents = emptyList()
+            )
+        }
+    }
+
+    fun createPlaylist(
+        title: String,
+        description: String,
+        isCollaborative: Boolean,
+        customCoverUri: String? = null
+    ) {
+        viewModelScope.launch {
+            val newId = repository.createPlaylist(title, description, isCollaborative, customCoverUri)
+            _uiState.update {
+                it.copy(
+                    showCreatePlaylistDialog = false,
+                    snackbarMessage = if (isCollaborative) "Ruang Kolaborasi \"$title\" berhasil dibuat!" else "Playlist \"$title\" berhasil dibuat!"
+                )
+            }
+        }
+    }
+
+    fun updatePlaylistCoverImage(playlistId: String, uriString: String?) {
+        viewModelScope.launch {
+            repository.updatePlaylistCover(playlistId, uriString)
+            _uiState.update {
+                it.copy(snackbarMessage = "Sampul kustom berhasil diperbarui dari galeri!")
+            }
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: String, trackId: String) {
+        viewModelScope.launch {
+            repository.addTrackToPlaylist(playlistId, trackId, "You")
+            _uiState.update {
+                it.copy(
+                    showAddToPlaylistDialogForTrack = null,
+                    snackbarMessage = "Lagu ditambahkan ke playlist!"
+                )
+            }
+        }
+    }
+
+    fun upvoteTrackInPlaylist(playlistId: String, trackId: String) {
+        viewModelScope.launch {
+            repository.upvoteTrackInPlaylist(playlistId, trackId, "You")
+            _uiState.update { it.copy(snackbarMessage = "Upvote berhasil! Lagu naik di antrean.") }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        viewModelScope.launch {
+            repository.removeTrackFromPlaylist(playlistId, trackId)
+            _uiState.update { it.copy(snackbarMessage = "Lagu dihapus dari playlist.") }
+        }
+    }
+
+    fun joinCollabWithCode(code: String) {
+        viewModelScope.launch {
+            val joined = repository.joinCollabRoom(code.trim().uppercase(), "You")
+            if (joined != null) {
+                _uiState.update {
+                    it.copy(
+                        showJoinCollabDialog = false,
+                        snackbarMessage = "Berhasil bergabung ke room: ${joined.title}!"
+                    )
+                }
+                openPlaylistDetail(joined)
+            } else {
+                _uiState.update {
+                    it.copy(snackbarMessage = "Kode room kolaborasi tidak ditemukan. Silakan cek kembali.")
+                }
+            }
+        }
+    }
+
+    fun simulateCollabActivity(playlistId: String) {
+        viewModelScope.launch {
+            repository.simulateCollabFriendActivity(playlistId)
+        }
+    }
+
+    // --- Offline Download & Favorite ---
+
+    fun toggleFavorite(track: Track) {
+        viewModelScope.launch {
+            repository.toggleFavorite(track.id, track.isFavorite)
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (!track.isFavorite) "Ditambahkan ke Lagu Favorit ❤️" else "Dihapus dari Favorit"
+                )
+            }
+        }
+    }
+
+    fun toggleTrackDownload(track: Track) {
+        viewModelScope.launch {
+            val willDownload = !track.isDownloaded
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (willDownload) "Mengunduh ${track.title} dalam kualitas ${track.quality.badgeLabel}..." else "Lagu dihapus dari penyimpanan offline"
+                )
+            }
+            repository.updateTrackDownload(track.id, track.isDownloaded)
+        }
+    }
+
+    fun downloadEntirePlaylist(playlistId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(snackbarMessage = "Mengunduh seluruh lagu dalam playlist untuk pemutaran offline...") }
+            repository.downloadEntirePlaylist(playlistId)
+            _uiState.update { it.copy(snackbarMessage = "Playlist siap diputar secara offline!") }
+        }
+    }
+
+    // --- AI DJ & Smart Recommendations ---
+
+    fun setAiMood(mood: String) {
+        _uiState.update { it.copy(selectedAiMood = mood) }
+    }
+
+    fun setAiCustomPrompt(prompt: String) {
+        _uiState.update { it.copy(aiCustomPrompt = prompt) }
+    }
+
+    fun generateAiDjRecommendations() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAiDjGenerating = true) }
+            val result = GeminiClient.generateAiDjRecommendations(
+                moodVibe = _uiState.value.selectedAiMood,
+                favoriteGenres = listOf("Pop Indo", "Synthwave", "Indie Folk"),
+                customPrompt = _uiState.value.aiCustomPrompt
+            )
+            result.onSuccess { sessionResult ->
+                _uiState.update {
+                    it.copy(
+                        isAiDjGenerating = false,
+                        aiDjResult = sessionResult,
+                        snackbarMessage = "Harmoniq AI DJ selesai meracik tracklist spesial!"
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        isAiDjGenerating = false,
+                        snackbarMessage = "Gagal memuat AI DJ. Menampilkan kurasi alternatif."
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveAiRecommendationsToPlaylist() {
+        val result = _uiState.value.aiDjResult ?: return
+        viewModelScope.launch {
+            val playlistId = repository.createPlaylist(
+                title = result.playlistName,
+                description = result.playlistDescription,
+                isCollaborative = false
+            )
+            result.recommendations.forEach { rec ->
+                val track = repository.addCustomTrackFromAi(
+                    title = rec.title,
+                    artist = rec.artist,
+                    genre = rec.genre,
+                    bpm = rec.bpm,
+                    mood = rec.mood
+                )
+                repository.addTrackToPlaylist(playlistId, track.id, "AI DJ")
+            }
+            _uiState.update {
+                it.copy(snackbarMessage = "Playlist AI \"${result.playlistName}\" tersimpan di Koleksi!")
+            }
+        }
+    }
+
+    fun playAiRecommendation(rec: AiMusicRecommendation) {
+        viewModelScope.launch {
+            val track = repository.addCustomTrackFromAi(
+                title = rec.title,
+                artist = rec.artist,
+                genre = rec.genre,
+                bpm = rec.bpm,
+                mood = rec.mood
+            )
+            playerEngine.setQueue(listOf(track) + _uiState.value.tracks, track.id)
+        }
+    }
+
+    fun loadSongInsight() {
+        val current = _uiState.value.currentTrack ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isInsightLoading = true) }
+            val insightResult = GeminiClient.analyzeSongInsight(current.title, current.artist)
+            insightResult.onSuccess { insight ->
+                _uiState.update { it.copy(activeSongInsight = insight, isInsightLoading = false) }
+            }.onFailure {
+                _uiState.update { it.copy(isInsightLoading = false) }
+            }
+        }
+    }
+
+    // --- Dialog Toggles ---
+
+    fun setShowCreatePlaylistDialog(show: Boolean) {
+        _uiState.update { it.copy(showCreatePlaylistDialog = show) }
+    }
+
+    fun setShowJoinCollabDialog(show: Boolean) {
+        _uiState.update { it.copy(showJoinCollabDialog = show) }
+    }
+
+    fun setShowQualitySelector(show: Boolean) {
+        _uiState.update { it.copy(showQualitySelectorDialog = show) }
+    }
+
+    fun setShowEqualizerDialog(show: Boolean) {
+        _uiState.update { it.copy(showEqualizerDialog = show) }
+    }
+
+    fun setShowAddToPlaylistDialog(track: Track?) {
+        _uiState.update { it.copy(showAddToPlaylistDialogForTrack = track) }
+    }
+
+    fun clearSnackbar() {
+        _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        playerEngine.release()
+    }
+}
