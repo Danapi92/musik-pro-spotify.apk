@@ -226,6 +226,7 @@ fun MainMusicApp(
                         allTracks = state.tracks,
                         currentTrack = state.currentTrack,
                         isPlaying = state.isPlaying,
+                        isSearchingOnline = state.isSearchingOnline,
                         onSearchQueryChanged = { q -> viewModel.onSearchQueryChanged(q) },
                         onTrackClick = { track -> viewModel.playTrack(track) },
                         onFavoriteClick = { track -> viewModel.toggleFavorite(track) },

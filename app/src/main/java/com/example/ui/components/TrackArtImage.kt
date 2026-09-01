@@ -48,7 +48,7 @@ fun TrackArtImage(
     ) {
         if (!customCoverUri.isNullOrBlank()) {
             AsyncImage(
-                model = Uri.parse(customCoverUri),
+                model = customCoverUri,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

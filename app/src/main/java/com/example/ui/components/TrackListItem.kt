@@ -106,31 +106,47 @@ fun TrackListItem(
                     )
                 }
 
-                // Audio Quality Badge
-                Surface(
-                    color = when (track.quality) {
-                        AudioQuality.LOSSLESS -> FlacBlue.copy(alpha = 0.2f)
-                        AudioQuality.HIGH -> HiFiGold.copy(alpha = 0.2f)
-                        AudioQuality.NORMAL -> SurfaceHighlight
-                    },
-                    shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.padding(end = 6.dp)
-                ) {
-                    Text(
-                        text = when (track.quality) {
-                            AudioQuality.LOSSLESS -> "FLAC"
-                            AudioQuality.HIGH -> "320k"
-                            AudioQuality.NORMAL -> "160k"
-                        },
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
+                // Audio Quality / Online Badge
+                if (track.isOnlineStream) {
+                    Surface(
+                        color = SpotifyGreen.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Text(
+                            text = "ONLINE",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SpotifyGreen,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                } else {
+                    Surface(
                         color = when (track.quality) {
-                            AudioQuality.LOSSLESS -> FlacBlue
-                            AudioQuality.HIGH -> HiFiGold
-                            AudioQuality.NORMAL -> TextMuted
+                            AudioQuality.LOSSLESS -> FlacBlue.copy(alpha = 0.2f)
+                            AudioQuality.HIGH -> HiFiGold.copy(alpha = 0.2f)
+                            AudioQuality.NORMAL -> SurfaceHighlight
                         },
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Text(
+                            text = when (track.quality) {
+                                AudioQuality.LOSSLESS -> "FLAC"
+                                AudioQuality.HIGH -> "320k"
+                                AudioQuality.NORMAL -> "160k"
+                            },
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = when (track.quality) {
+                                AudioQuality.LOSSLESS -> FlacBlue
+                                AudioQuality.HIGH -> HiFiGold
+                                AudioQuality.NORMAL -> TextMuted
+                            },
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
                 }
 
                 Text(

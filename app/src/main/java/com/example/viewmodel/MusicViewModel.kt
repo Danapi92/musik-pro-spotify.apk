@@ -129,11 +129,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Audio Control Functions ---
 
-    fun playTrack(track: Track, fromQueue: List<Track>? = null) {
-        val queue = fromQueue ?: _uiState.value.tracks
-        playerEngine.setQueue(queue, track.id)
-    }
-
     fun togglePlayPause() {
         playerEngine.togglePlayPause()
     }
@@ -179,7 +174,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun setNowPlayingTab(tabIndex: Int) {
         _uiState.update { it.copy(activeNowPlayingTab = tabIndex) }
         if (tabIndex == 3) {
-            // Load AI Insight for current track
             loadSongInsight()
         }
     }
@@ -190,14 +184,25 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(searchQuery = query) }
         searchJob?.cancel()
         if (query.isBlank()) {
-            _uiState.update { it.copy(searchResults = emptyList()) }
+            _uiState.update { it.copy(searchResults = emptyList(), isSearchingOnline = false) }
             return
         }
         searchJob = viewModelScope.launch {
-            repository.searchTracks(query).collectLatest { results ->
-                _uiState.update { it.copy(searchResults = results) }
-            }
+            _uiState.update { it.copy(isSearchingOnline = true) }
+            // Small debounce to avoid flooding network on rapid typing
+            kotlinx.coroutines.delay(350)
+            val results = repository.searchOnlineAndLocal(query)
+            _uiState.update { it.copy(searchResults = results, isSearchingOnline = false) }
         }
+    }
+
+    fun playTrack(track: Track, fromQueue: List<Track>? = null) {
+        viewModelScope.launch {
+            // If it's an online track, persist it in the local database so it can be referenced in history/playlists
+            repository.saveTrack(track)
+        }
+        val queue = fromQueue ?: (if (_uiState.value.searchResults.isNotEmpty()) _uiState.value.searchResults else _uiState.value.tracks)
+        playerEngine.setQueue(queue, track.id)
     }
 
     fun setSelectedGenre(genre: String?) {

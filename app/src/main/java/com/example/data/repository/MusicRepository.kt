@@ -311,6 +311,50 @@ class MusicRepository(
         return trackDao.searchTracks(query)
     }
 
+    suspend fun searchOnlineAndLocal(query: String): List<Track> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+
+        val localMatches = try {
+            trackDao.searchTracks(trimmed).first()
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+        val onlineResult = com.example.data.remote.OnlineMusicSearchClient.searchOnlineTracks(trimmed)
+        val onlineTracks = onlineResult.getOrDefault(emptyList())
+
+        // Merge results, giving priority to online search results and local matches without duplicates
+        val combined = mutableListOf<Track>()
+        val seenKeys = mutableSetOf<String>()
+
+        for (track in onlineTracks) {
+            val key = "${track.title.lowercase()}_${track.artist.lowercase()}"
+            if (seenKeys.add(key)) {
+                // Check if already in local favorites or downloads
+                val localMatch = localMatches.find { it.title.equals(track.title, ignoreCase = true) && it.artist.equals(track.artist, ignoreCase = true) }
+                if (localMatch != null) {
+                    combined.add(track.copy(isFavorite = localMatch.isFavorite, isDownloaded = localMatch.isDownloaded))
+                } else {
+                    combined.add(track)
+                }
+            }
+        }
+
+        for (track in localMatches) {
+            val key = "${track.title.lowercase()}_${track.artist.lowercase()}"
+            if (seenKeys.add(key)) {
+                combined.add(track)
+            }
+        }
+
+        return combined
+    }
+
+    suspend fun saveTrack(track: Track) {
+        trackDao.insertTrack(track)
+    }
+
     suspend fun toggleFavorite(trackId: String, currentStatus: Boolean) {
         trackDao.updateFavoriteStatus(trackId, !currentStatus)
     }

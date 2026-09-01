@@ -19,7 +19,7 @@ import com.example.data.model.Track
         Collaborator::class,
         CollabEvent::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

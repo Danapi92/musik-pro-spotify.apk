@@ -21,7 +21,9 @@ data class Track(
     val lyrics: String = "",
     val toneChordProgression: String = "C-G-Am-F", // Chord progression used by AudioEngine to synthesize real music playback
     val baseFrequency: Float = 440.0f,
-    val bpm: Int = 120
+    val bpm: Int = 120,
+    val audioUrl: String? = null, // Online streaming audio preview URL (e.g. from online catalogue/stream)
+    val isOnlineStream: Boolean = false
 ) {
     val durationFormatted: String
         get() {

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,17 +19,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -46,17 +51,20 @@ import com.example.ui.components.TrackListItem
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentPink
 import com.example.ui.theme.AccentPurple
+import com.example.ui.theme.FlacBlue
 import com.example.ui.theme.HiFiGold
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SpotifyGreen
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceDark
+import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfaceHighlight
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 data class CategoryTile(val title: String, val gradientColors: List<Color>)
+data class PopularArtist(val name: String, val query: String, val color: Color)
 
 @Composable
 fun SearchScreen(
@@ -65,6 +73,7 @@ fun SearchScreen(
     allTracks: List<Track>,
     currentTrack: Track?,
     isPlaying: Boolean,
+    isSearchingOnline: Boolean = false,
     onSearchQueryChanged: (String) -> Unit,
     onTrackClick: (Track) -> Unit,
     onFavoriteClick: (Track) -> Unit,
@@ -72,136 +81,237 @@ fun SearchScreen(
     onOptionsClick: (Track) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val categories = listOf(
-        CategoryTile("Pop Indo", listOf(Color(0xFFE11D48), Color(0xFF9333EA))),
-        CategoryTile("Synthwave", listOf(Color(0xFF0284C7), Color(0xFF4F46E5))),
-        CategoryTile("Indie Folk", listOf(Color(0xFFD97706), Color(0xFFB45309))),
-        CategoryTile("Lofi Chill", listOf(Color(0xFF059669), Color(0xFF047857))),
-        CategoryTile("EDM Party", listOf(Color(0xFF7C3AED), Color(0xFFDB2777))),
-        CategoryTile("Akustik Santai", listOf(Color(0xFF475569), Color(0xFF1E293B)))
+    val popularArtists = listOf(
+        PopularArtist("Alan Walker", "Alan Walker", Color(0xFF0284C7)),
+        PopularArtist("The Weeknd", "The Weeknd", Color(0xFFE11D48)),
+        PopularArtist("Coldplay", "Coldplay", Color(0xFFF59E0B)),
+        PopularArtist("Taylor Swift", "Taylor Swift", Color(0xFF8B5CF6)),
+        PopularArtist("Avicii", "Avicii", Color(0xFF10B981)),
+        PopularArtist("Bernadya", "Bernadya", Color(0xFFEC4899)),
+        PopularArtist("Juicy Luicy", "Juicy Luicy", Color(0xFF06B6D4)),
+        PopularArtist("Tulus", "Tulus", Color(0xFF64748B))
     )
 
-    val aiSearchSuggestions = listOf(
-        "Lagu galau senja",
-        "Synthwave beat kencang",
-        "Akustik kopi sore",
-        "Top pop Indonesia"
+    val categories = listOf(
+        CategoryTile("EDM & Dance", listOf(Color(0xFF7C3AED), Color(0xFFDB2777))),
+        CategoryTile("Pop Internasional", listOf(Color(0xFF0284C7), Color(0xFF4F46E5))),
+        CategoryTile("Pop Indo Hits", listOf(Color(0xFFE11D48), Color(0xFF9333EA))),
+        CategoryTile("Indie & Akustik", listOf(Color(0xFFD97706), Color(0xFFB45309))),
+        CategoryTile("Synthwave & Retro", listOf(Color(0xFF2563EB), Color(0xFF06B6D4))),
+        CategoryTile("Lofi Chill Beats", listOf(Color(0xFF059669), Color(0xFF047857)))
     )
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBlack)
-            .padding(top = 16.dp)
     ) {
         // Search Header
-        Text(
-            text = "Cari",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
-
-        // Search Input Field
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchQueryChanged,
-            placeholder = { Text("Lagu, artis, genre, atau suasana...", color = TextMuted) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = if (searchQuery.isNotBlank()) SpotifyGreen else TextMuted
-                )
-            },
-            trailingIcon = {
-                if (searchQuery.isNotBlank()) {
-                    IconButton(onClick = { onSearchQueryChanged("") }) {
-                        Icon(
-                            imageVector = Icons.Default.Clear,
-                            contentDescription = "Hapus",
-                            tint = TextMuted
-                        )
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = SurfaceCard,
-                unfocusedContainerColor = SurfaceCard,
-                focusedBorderColor = SpotifyGreen,
-                unfocusedBorderColor = Color.Transparent,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary
-            ),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-        )
-
-        // AI Quick Prompts
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            SpotifyGreen.copy(alpha = 0.18f),
+                            ObsidianBlack
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            items(aiSearchSuggestions) { prompt ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Cari Musik Online",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
                 Surface(
-                    color = SurfaceDark,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.clickable { onSearchQueryChanged(prompt) }
+                    color = SurfaceCard,
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AutoAwesome,
+                            imageVector = Icons.Default.Cloud,
                             contentDescription = null,
                             tint = SpotifyGreen,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = prompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            fontSize = 11.sp
+                            text = "Online Stream",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SpotifyGreen
                         )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Search Input Field
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChanged,
+                placeholder = { Text("Cari Alan Walker, Coldplay, The Weeknd...", color = TextMuted, fontSize = 14.sp) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = if (searchQuery.isNotBlank()) SpotifyGreen else TextMuted
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { onSearchQueryChanged("") }) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Hapus",
+                                tint = TextMuted
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = SurfaceCard,
+                    unfocusedContainerColor = SurfaceCard,
+                    focusedBorderColor = SpotifyGreen,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Progress bar indicator when search is fetching from web
+            if (isSearchingOnline) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp)),
+                    color = SpotifyGreen,
+                    trackColor = SurfaceHighlight
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Popular Artist Quick Filter Chips
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(popularArtists) { artist ->
+                    val isSelected = searchQuery.equals(artist.query, ignoreCase = true)
+                    Surface(
+                        color = if (isSelected) SpotifyGreen else SurfaceCard,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.clickable {
+                            onSearchQueryChanged(artist.query)
+                        }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) ObsidianBlack else artist.color)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = artist.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) ObsidianBlack else TextPrimary,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Search Content or Categories
+        // Search Content or Explore View
         if (searchQuery.isNotBlank()) {
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 item {
-                    Text(
-                        text = "Hasil Pencarian (${searchResults.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Hasil Musik Online & Lokal (${searchResults.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        if (isSearchingOnline) {
+                            Text(
+                                text = "Mencari...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SpotifyGreen
+                            )
+                        }
+                    }
                 }
 
-                if (searchResults.isEmpty()) {
+                if (searchResults.isEmpty() && !isSearchingOnline) {
                     item {
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(32.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            Surface(
+                                color = SurfaceCard,
+                                shape = CircleShape,
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = TextMuted,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "Tidak ada lagu yang cocok dengan \"$searchQuery\"",
-                                color = TextMuted,
-                                style = MaterialTheme.typography.bodyMedium
+                                text = "Lagu \"$searchQuery\" Belum Ditemukan",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = "Coba cari artis populer seperti Alan Walker, The Weeknd, Coldplay, atau Bernadya.",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 4.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         }
                     }
@@ -218,6 +328,10 @@ fun SearchScreen(
                         )
                     }
                 }
+
+                item {
+                    Spacer(modifier = Modifier.height(120.dp))
+                }
             }
         } else {
             LazyColumn(
@@ -226,11 +340,73 @@ fun SearchScreen(
             ) {
                 item {
                     Text(
-                        text = "Jelajahi Semua Genre",
+                        text = "Artis Terpopuler",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp)
+                    ) {
+                        items(popularArtists) { artist ->
+                            Surface(
+                                modifier = Modifier
+                                    .width(110.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSearchQueryChanged(artist.query) },
+                                color = SurfaceCard
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Surface(
+                                        color = artist.color.copy(alpha = 0.25f),
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(56.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = artist.name.take(1),
+                                                fontWeight = FontWeight.Bold,
+                                                color = artist.color,
+                                                fontSize = 22.sp
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = artist.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Artis",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Jelajahi Genre & Kategori",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
 
@@ -248,7 +424,7 @@ fun SearchScreen(
                                     Surface(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(84.dp)
+                                            .height(80.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable { onSearchQueryChanged(tile.title) },
                                         shape = RoundedCornerShape(12.dp)

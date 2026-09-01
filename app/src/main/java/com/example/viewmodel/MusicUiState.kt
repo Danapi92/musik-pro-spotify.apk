@@ -18,6 +18,7 @@ data class MusicUiState(
     val collaborativePlaylists: List<Playlist> = emptyList(),
     val searchQuery: String = "",
     val searchResults: List<Track> = emptyList(),
+    val isSearchingOnline: Boolean = false,
     val isOfflineModeOnly: Boolean = false,
     val selectedGenre: String? = null,
 
