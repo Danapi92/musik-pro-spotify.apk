@@ -56,6 +56,7 @@ class AudioPlayerEngine(
     private var visualizerJob: Job? = null
     private var isUsingMediaPlayer: Boolean = false
     @Volatile private var isPlayRequested: Boolean = false
+    @Volatile private var pendingStartPositionMs: Long = 0L
 
     private val sampleRate = 44100
     private val bufferSize = AudioTrack.getMinBufferSize(
@@ -147,11 +148,12 @@ class AudioPlayerEngine(
         } else 0
         currentIndex = index
         rebuildShuffleQueue(playbackQueue.size, currentIndex)
-        val track = playbackQueue[currentIndex]
+        val track = ensureFullLengthTrack(playbackQueue[currentIndex])
         _currentTrack.value = track
         val fullDurationMs = (track.durationSeconds * 1000L).coerceAtLeast(180_000L)
         _durationMs.value = fullDurationMs
         _currentPositionMs.value = 0L
+        pendingStartPositionMs = 0L
         _currentQuality.value = track.quality
         _isPlaying.value = false
         isPlayRequested = false
@@ -178,30 +180,56 @@ class AudioPlayerEngine(
         playTrack(playbackQueue[currentIndex])
     }
 
+    private fun ensureFullLengthTrack(track: Track): Track {
+        val url = track.audioUrl
+        val safeUrl = if (url.isNullOrBlank() || com.example.data.remote.OnlineMusicSearchClient.isShortPreviewUrl(url)) {
+            com.example.data.remote.OnlineMusicSearchClient.fullLengthStreamForKey("${track.title}_${track.artist}")
+        } else {
+            url
+        }
+        val safeDuration = track.durationSeconds.coerceAtLeast(165)
+        return track.copy(audioUrl = safeUrl, durationSeconds = safeDuration)
+    }
+
     fun playTrack(track: Track) {
-        _currentTrack.value = track
-        val fullDurationMs = (track.durationSeconds * 1000L).coerceAtLeast(180_000L)
-        _durationMs.value = fullDurationMs
+        val safeTrack = ensureFullLengthTrack(track)
+        _currentTrack.value = safeTrack
+        val initialDurationMs = (safeTrack.durationSeconds * 1000L).coerceAtLeast(165_000L)
+        _durationMs.value = initialDurationMs
         _currentPositionMs.value = 0L
-        _currentQuality.value = track.quality
+        pendingStartPositionMs = 0L
+        _currentQuality.value = safeTrack.quality
         isPlayRequested = true
         _isPlaying.value = true
 
         stopAllPlayers()
 
-        if (!track.audioUrl.isNullOrBlank()) {
-            startOnlineStreamPlayback(track, startFromMs = 0L, fullDurationMs = fullDurationMs)
-        } else {
-            startSynthesizedPlayback(track, startFromMs = 0L, fullDurationMs = fullDurationMs)
-        }
+        startOnlineStreamPlayback(
+            track = safeTrack,
+            startFromMs = 0L,
+            fullDurationMs = initialDurationMs,
+            hasTriedFallback = false
+        )
     }
 
-    private fun startOnlineStreamPlayback(track: Track, startFromMs: Long = 0L, fullDurationMs: Long = 180_000L) {
+    private fun startOnlineStreamPlayback(
+        track: Track,
+        startFromMs: Long = 0L,
+        fullDurationMs: Long = 180_000L,
+        hasTriedFallback: Boolean = false
+    ) {
+        val streamUrl = track.audioUrl
+        if (streamUrl.isNullOrBlank()) {
+            startSynthesizedPlayback(track, startFromMs, fullDurationMs)
+            return
+        }
+
         isUsingMediaPlayer = true
         isPlayRequested = true
         _isPlaying.value = true
         _durationMs.value = fullDurationMs
         _currentPositionMs.value = startFromMs
+        pendingStartPositionMs = startFromMs
         mediaPlayerJob?.cancel()
         synthJob?.cancel()
         playbackProgressJob?.cancel()
@@ -221,8 +249,9 @@ class AudioPlayerEngine(
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .build()
                     )
-                    setDataSource(track.audioUrl)
+                    setDataSource(streamUrl)
                     setOnPreparedListener { mp ->
+                        if (mediaPlayer !== mp) return@setOnPreparedListener
                         if (!isPlayRequested) {
                             try {
                                 mp.pause()
@@ -230,36 +259,49 @@ class AudioPlayerEngine(
                             return@setOnPreparedListener
                         }
                         try {
-                            if (startFromMs > 0 && mp.duration > 0) {
-                                val streamSeek = (startFromMs % mp.duration).toInt()
-                                mp.seekTo(streamSeek)
+                            val streamDur = mp.duration.toLong()
+                            if (streamDur >= 60_000L) {
+                                _durationMs.value = streamDur
+                            }
+                            val targetSeekMs = pendingStartPositionMs
+                            if (targetSeekMs > 0L && _durationMs.value > 0L && targetSeekMs < _durationMs.value) {
+                                mp.seekTo(targetSeekMs.toInt())
+                                _currentPositionMs.value = targetSeekMs
+                            } else {
+                                mp.seekTo(0)
+                                _currentPositionMs.value = 0L
+                            }
+                            val speed = _playbackSpeed.value
+                            if (speed != 1.0f && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                                try {
+                                    mp.playbackParams = mp.playbackParams.setSpeed(speed)
+                                } catch (e: Exception) { }
                             }
                             mp.start()
                             _isPlaying.value = true
                             startVisualizerLoop()
+                            startProgressTrackingLoop(_durationMs.value)
                         } catch (e: Exception) {
                             scope.launch(Dispatchers.Main) {
-                                startSynthesizedPlayback(track, _currentPositionMs.value, fullDurationMs)
+                                fallbackOrSynthesize(track, pendingStartPositionMs, _durationMs.value, hasTriedFallback)
                             }
                         }
                     }
                     setOnCompletionListener { mp ->
-                        if (_currentPositionMs.value + 1000L < _durationMs.value) {
-                            try {
-                                mp.seekTo(0)
-                                mp.start()
-                            } catch (e: Exception) {
-                                startOnlineStreamPlayback(track, _currentPositionMs.value, fullDurationMs)
-                            }
-                        } else {
-                            scope.launch(Dispatchers.Main) {
-                                if (_repeatMode.value == RepeatMode.ONE) {
-                                    seekTo(0L)
-                                    resume()
-                                } else if (_repeatMode.value != RepeatMode.OFF) {
+                        if (mediaPlayer !== mp) return@setOnCompletionListener
+                        _currentPositionMs.value = _durationMs.value
+                        scope.launch(Dispatchers.Main) {
+                            if (_repeatMode.value == RepeatMode.ONE) {
+                                seekTo(0L)
+                                resume()
+                            } else if (_repeatMode.value != RepeatMode.OFF) {
+                                next()
+                            } else {
+                                if (currentIndex < playbackQueue.size - 1) {
                                     next()
                                 } else {
                                     pause()
+                                    _currentPositionMs.value = 0L
                                 }
                             }
                         }
@@ -269,23 +311,46 @@ class AudioPlayerEngine(
                             mp.reset()
                             mp.release()
                         } catch (e: Exception) { }
-                        mediaPlayer = null
+                        if (mediaPlayer === mp) {
+                            mediaPlayer = null
+                        }
                         scope.launch(Dispatchers.Main) {
-                            startSynthesizedPlayback(track, _currentPositionMs.value, fullDurationMs)
+                            fallbackOrSynthesize(track, pendingStartPositionMs, _durationMs.value, hasTriedFallback)
                         }
                         true
                     }
                     prepareAsync()
                 }
                 mediaPlayer = newPlayer
-
-                startProgressTrackingLoop(fullDurationMs)
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    startSynthesizedPlayback(track, startFromMs, fullDurationMs)
+                    fallbackOrSynthesize(track, pendingStartPositionMs, fullDurationMs, hasTriedFallback)
                 }
             }
         }
+    }
+
+    private fun fallbackOrSynthesize(
+        track: Track,
+        startFromMs: Long,
+        fullDurationMs: Long,
+        hasTriedFallback: Boolean
+    ) {
+        if (!isPlayRequested) return
+        if (!hasTriedFallback) {
+            val fallbackUrl = com.example.data.remote.OnlineMusicSearchClient
+                .fullLengthStreamForKey("${track.title}_${track.artist}_backup")
+            if (fallbackUrl != track.audioUrl) {
+                startOnlineStreamPlayback(
+                    track = track.copy(audioUrl = fallbackUrl),
+                    startFromMs = startFromMs,
+                    fullDurationMs = fullDurationMs,
+                    hasTriedFallback = true
+                )
+                return
+            }
+        }
+        startSynthesizedPlayback(track, startFromMs, fullDurationMs)
     }
 
     fun togglePlayPause() {
@@ -318,7 +383,9 @@ class AudioPlayerEngine(
     }
 
     fun resume() {
-        val track = _currentTrack.value ?: return
+        val rawTrack = _currentTrack.value ?: return
+        val track = ensureFullLengthTrack(rawTrack)
+        _currentTrack.value = track
         isPlayRequested = true
         _isPlaying.value = true
         val fullDurationMs = _durationMs.value
@@ -331,11 +398,7 @@ class AudioPlayerEngine(
                     startVisualizerLoop()
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
-                        if (!track.audioUrl.isNullOrBlank()) {
-                            startOnlineStreamPlayback(track, _currentPositionMs.value, fullDurationMs)
-                        } else {
-                            startSynthesizedPlayback(track, _currentPositionMs.value, fullDurationMs)
-                        }
+                        startOnlineStreamPlayback(track, _currentPositionMs.value, fullDurationMs)
                     }
                 }
             }
@@ -351,12 +414,18 @@ class AudioPlayerEngine(
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceIn(0L, _durationMs.value)
         _currentPositionMs.value = clamped
+        pendingStartPositionMs = clamped
         if (isUsingMediaPlayer && mediaPlayer != null) {
             try {
-                val streamDur = mediaPlayer?.duration?.takeIf { it > 0 } ?: 30000
-                val streamSeek = (clamped % streamDur).toInt()
-                mediaPlayer?.seekTo(streamSeek)
+                mediaPlayer?.seekTo(clamped.toInt())
             } catch (e: Exception) { }
+        }
+    }
+
+    fun replayFromBeginning() {
+        seekTo(0L)
+        if (!_isPlaying.value) {
+            resume()
         }
     }
 
@@ -387,7 +456,7 @@ class AudioPlayerEngine(
 
     fun previous() {
         if (playbackQueue.isEmpty()) return
-        if (_currentPositionMs.value > 4000L) {
+        if (_currentPositionMs.value > 2000L) {
             seekTo(0L)
             return
         }
@@ -455,19 +524,45 @@ class AudioPlayerEngine(
             val stepMs = 200L
             while (isActive && _isPlaying.value && isPlayRequested) {
                 delay(stepMs)
-                val newPos = _currentPositionMs.value + (stepMs * _playbackSpeed.value).toLong()
-                if (newPos >= _durationMs.value) {
-                    _currentPositionMs.value = _durationMs.value
-                    withContext(Dispatchers.Main) {
-                        if (_repeatMode.value != RepeatMode.OFF) {
-                            next()
-                        } else {
-                            pause()
+                if (isUsingMediaPlayer) {
+                    try {
+                        val player = mediaPlayer
+                        if (player != null) {
+                            val dur = player.duration.toLong()
+                            if (dur >= 60_000L && dur != _durationMs.value) {
+                                _durationMs.value = dur
+                            }
+                            if (player.isPlaying) {
+                                val cur = player.currentPosition.toLong()
+                                if (cur >= 0) {
+                                    _currentPositionMs.value = cur.coerceIn(0L, _durationMs.value)
+                                }
+                            }
                         }
-                    }
-                    break
+                    } catch (e: Exception) { }
                 } else {
-                    _currentPositionMs.value = newPos
+                    val newPos = _currentPositionMs.value + (stepMs * _playbackSpeed.value).toLong()
+                    if (newPos >= _durationMs.value) {
+                        _currentPositionMs.value = _durationMs.value
+                        withContext(Dispatchers.Main) {
+                            if (_repeatMode.value == RepeatMode.ONE) {
+                                seekTo(0L)
+                                resume()
+                            } else if (_repeatMode.value != RepeatMode.OFF) {
+                                next()
+                            } else {
+                                if (currentIndex < playbackQueue.size - 1) {
+                                    next()
+                                } else {
+                                    pause()
+                                    _currentPositionMs.value = 0L
+                                }
+                            }
+                        }
+                        break
+                    } else {
+                        _currentPositionMs.value = newPos
+                    }
                 }
             }
         }

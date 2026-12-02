@@ -73,6 +73,17 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.viewmodel.MusicViewModel
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.Person
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.UserProfile
+import com.example.ui.screens.ProfileScreen
+import com.example.viewmodel.ProfileViewModel
+import com.example.viewmodel.UiState
+import com.google.firebase.auth.FirebaseUser
+
 data class BottomNavItem(
     val title: String,
     val selectedIcon: ImageVector,
@@ -82,9 +93,20 @@ data class BottomNavItem(
 @Composable
 fun MainMusicApp(
     viewModel: MusicViewModel,
+    profileViewModel: ProfileViewModel,
+    currentUser: FirebaseUser,
+    onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val profileUiState by profileViewModel.profileState.collectAsStateWithLifecycle()
+    val syncedProfile = (profileUiState as? UiState.Success<UserProfile?>)?.data
+    val activeUserName = syncedProfile?.displayName?.takeIf { it.isNotBlank() }
+        ?: currentUser.displayName
+        ?: currentUser.email?.substringBefore("@")
+    val activeUserPhotoUrl = syncedProfile?.photoUrl?.takeIf { it.isNotBlank() }
+        ?: currentUser.photoUrl?.toString()
+
     var selectedNavIndex by remember { mutableIntStateOf(0) }
     var showExitConfirmDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -131,7 +153,8 @@ fun MainMusicApp(
         BottomNavItem("Beranda", Icons.Filled.Home, Icons.Outlined.Home),
         BottomNavItem("Cari", Icons.Filled.Search, Icons.Outlined.Search),
         BottomNavItem("AI DJ", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
-        BottomNavItem("Koleksi", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic)
+        BottomNavItem("Koleksi", Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
+        BottomNavItem("Profil", Icons.Filled.Person, Icons.Outlined.Person)
     )
 
     LaunchedEffect(state.snackbarMessage) {
@@ -142,13 +165,14 @@ fun MainMusicApp(
     }
 
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        contentWindowInsets = WindowInsets.statusBars,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ObsidianBlack)
+                    .navigationBarsPadding()
             ) {
                 // Persistent Floating MiniPlayer (Spotify Style)
                 if (state.currentTrack != null) {
@@ -169,6 +193,7 @@ fun MainMusicApp(
                 NavigationBar(
                     containerColor = SurfaceElevated.copy(alpha = 0.96f),
                     tonalElevation = 8.dp,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     modifier = Modifier.height(64.dp)
                 ) {
                     navItems.forEachIndexed { index, item ->
@@ -264,7 +289,11 @@ fun MainMusicApp(
                         onOpenEqualizer = { viewModel.setShowEqualizerDialog(true) },
                         onShuffleAllClick = { viewModel.shuffleAll(state.tracks) },
                         onOpenDeveloperSupport = { viewModel.setShowDeveloperSupport(true) },
-                        onOpenExitDialog = { showExitConfirmDialog = true }
+                        onOpenExitDialog = { showExitConfirmDialog = true },
+                        userPhotoUrl = activeUserPhotoUrl,
+                        userName = activeUserName,
+                        onOpenProfile = { selectedNavIndex = 4 },
+                        onOpenSearch = { selectedNavIndex = 1 }
                     )
 
                     1 -> SearchScreen(
@@ -274,7 +303,15 @@ fun MainMusicApp(
                         currentTrack = state.currentTrack,
                         isPlaying = state.isPlaying,
                         isSearchingOnline = state.isSearchingOnline,
+                        searchFilter = state.searchFilter,
+                        searchSuggestions = state.searchSuggestions,
+                        recentSearches = state.recentSearches,
+                        searchErrorMessage = state.searchErrorMessage,
                         onSearchQueryChanged = { q -> viewModel.onSearchQueryChanged(q) },
+                        onSubmitSearch = { q -> viewModel.submitSearch(q) },
+                        onSearchFilterChanged = { filter -> viewModel.onSearchFilterChanged(filter) },
+                        onRemoveRecentSearch = { q -> viewModel.removeRecentSearch(q) },
+                        onClearRecentSearches = { viewModel.clearRecentSearches() },
                         onTrackClick = { track -> viewModel.playTrack(track, fromQueue = if (state.searchResults.isNotEmpty()) state.searchResults else state.tracks) },
                         onFavoriteClick = { track -> viewModel.toggleFavorite(track) },
                         onDownloadClick = { track -> viewModel.toggleTrackDownload(track) },
@@ -294,7 +331,8 @@ fun MainMusicApp(
                         onCustomPromptChanged = { prompt -> viewModel.setAiCustomPrompt(prompt) },
                         onGenerateClicked = { viewModel.generateAiDjRecommendations() },
                         onSaveToPlaylist = { viewModel.saveAiRecommendationsToPlaylist() },
-                        onPlayRecommendation = { rec -> viewModel.playAiRecommendation(rec) }
+                        onPlayRecommendation = { rec -> viewModel.playAiRecommendation(rec) },
+                        errorMessage = state.aiDjErrorMessage
                     )
 
                     3 -> LibraryScreen(
@@ -327,7 +365,20 @@ fun MainMusicApp(
                                 viewModel.shuffleAll(state.downloadedTracks)
                             }
                         },
-                        onOpenDeveloperSupport = { viewModel.setShowDeveloperSupport(true) }
+                        onOpenDeveloperSupport = { viewModel.setShowDeveloperSupport(true) },
+                        userPhotoUrl = activeUserPhotoUrl,
+                        userName = activeUserName,
+                        onOpenProfile = { selectedNavIndex = 4 }
+                    )
+
+                    4 -> ProfileScreen(
+                        firebaseUser = currentUser,
+                        profileUiState = profileUiState,
+                        favoriteCount = state.favoriteTracks.size,
+                        downloadedCount = state.downloadedTracks.size,
+                        playlistCount = state.playlists.size,
+                        onOpenDeveloperSupport = { viewModel.setShowDeveloperSupport(true) },
+                        onLogoutClick = onLogout
                     )
                 }
             }
@@ -351,6 +402,8 @@ fun MainMusicApp(
             queueTracks = state.tracks,
             songInsight = state.activeSongInsight,
             isInsightLoading = state.isInsightLoading,
+            songInsightError = state.songInsightErrorMessage,
+            onRetryInsight = { viewModel.loadSongInsight() },
             onTabSelected = { tab -> viewModel.setNowPlayingTab(tab) },
             onDismiss = { viewModel.setNowPlayingExpanded(false) },
             onPlayPause = { viewModel.togglePlayPause() },

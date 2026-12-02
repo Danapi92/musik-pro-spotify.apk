@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-harmoniq-1f98bb4c-f5a0-48ae-ad18-bfdd9b2d143f</string>
+    <string name="recaptcha_site_key" translatable="false">6Lf9ez0uAAAAAJNMNcShEFzLPiwuQ9G1mvgYcmLq</string>
+</resources>

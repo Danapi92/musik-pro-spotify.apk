@@ -1,3 +1,16 @@
 <resources>
     <string name="app_name">Harmoniq</string>
+    <string name="login_welcome_title">Masuk ke Harmoniq</string>
+    <string name="login_welcome_subtitle">Nikmati musik kualitas Hi-Fi Lossless, AI DJ personal, dan playlist kolaboratif real-time dengan satu akun Google.</string>
+    <string name="login_card_title">Login Satu Kali Klik</string>
+    <string name="login_card_desc">Gunakan akun Google Anda untuk masuk dengan aman dan menyimpan sesi secara otomatis.</string>
+    <string name="sign_in_with_google">Masuk dengan Google</string>
+    <string name="login_privacy_note">Privasi terjaga: hanya nama, email, dan foto profil Google yang digunakan. Tidak ada formulir data pribadi tambahan.</string>
+    <string name="profile_screen_title">Profil Pengguna</string>
+    <string name="profile_google_badge">Terhubung dengan Akun Google</string>
+    <string name="logout_button_label">Keluar dari Akun (Logout)</string>
+    <string name="logout_confirm_title">Keluar dari Akun Google?</string>
+    <string name="logout_confirm_message">Anda akan keluar dari akun %1$s. Anda dapat masuk kembali kapan saja hanya dengan satu ketukan.</string>
+    <string name="logout_confirm_action">Ya, Keluar</string>
+    <string name="cancel_action">Batal</string>
 </resources>

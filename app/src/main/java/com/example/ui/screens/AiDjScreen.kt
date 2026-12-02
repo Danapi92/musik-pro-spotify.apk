@@ -75,7 +75,8 @@ fun AiDjScreen(
     onGenerateClicked: () -> Unit,
     onSaveToPlaylist: () -> Unit,
     onPlayRecommendation: (AiMusicRecommendation) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    errorMessage: String? = null
 ) {
     val moods = listOf(
         "Santai Chill Senja",
@@ -231,6 +232,45 @@ fun AiDjScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Racik Rekomendasi Lagu AI", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Error Section
+        if (!errorMessage.isNullOrBlank() && !isGenerating) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Terjadi Kendala AI DJ",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onGenerateClicked,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SpotifyGreen,
+                                contentColor = ObsidianBlack
+                            ),
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text("Coba Lagi", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 }

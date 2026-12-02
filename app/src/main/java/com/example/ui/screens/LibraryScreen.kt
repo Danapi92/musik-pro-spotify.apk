@@ -73,6 +73,10 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+
 @Composable
 fun LibraryScreen(
     playlists: List<Playlist>,
@@ -89,6 +93,9 @@ fun LibraryScreen(
     onShuffleFavoritesClick: () -> Unit = {},
     onShuffleDownloadsClick: () -> Unit = {},
     onOpenDeveloperSupport: () -> Unit = {},
+    userPhotoUrl: String? = null,
+    userName: String? = null,
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember { mutableStateOf("Semua") }
@@ -122,15 +129,26 @@ fun LibraryScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(SpotifyGreen),
+                            .background(SurfaceCard)
+                            .border(1.5.dp, SpotifyGreen, CircleShape)
+                            .clickable { onOpenProfile() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Y",
-                            color = ObsidianBlack,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
-                        )
+                        if (!userPhotoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = userPhotoUrl,
+                                contentDescription = "Buka Profil Pengguna",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = userName?.firstOrNull()?.uppercaseChar()?.toString() ?: "G",
+                                color = SpotifyGreen,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(

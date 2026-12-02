@@ -107,6 +107,8 @@ fun NowPlayingDialog(
     queueTracks: List<Track>,
     songInsight: AiSongInsight?,
     isInsightLoading: Boolean,
+    songInsightError: String? = null,
+    onRetryInsight: () -> Unit = {},
     onTabSelected: (Int) -> Unit,
     onDismiss: () -> Unit,
     onPlayPause: () -> Unit,
@@ -451,6 +453,34 @@ fun NowPlayingDialog(
                                         )
                                     }
                                 }
+                            } else if (!songInsightError.isNullOrBlank()) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(16.dp)
+                                    ) {
+                                        Text(
+                                            text = songInsightError,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        androidx.compose.material3.Button(
+                                            onClick = onRetryInsight,
+                                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                                containerColor = SpotifyGreen,
+                                                contentColor = ObsidianBlack
+                                            ),
+                                            shape = RoundedCornerShape(20.dp)
+                                        ) {
+                                            Text("Analisis Ulang", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
                             } else if (songInsight != null) {
                                 LazyColumn(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -624,13 +654,31 @@ fun NowPlayingDialog(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "%d:%02d".format(currentPosSec / 60, currentPosSec % 60),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onSeek(0L) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "%d:%02d".format(currentPosSec / 60, currentPosSec % 60),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (currentPosSec > 0) SpotifyGreen else TextSecondary
+                    )
+                    if (currentPosSec > 5) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "(0:00)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
                 Text(
                     text = "%d:%02d".format(durationSec / 60, durationSec % 60),
                     style = MaterialTheme.typography.labelSmall,

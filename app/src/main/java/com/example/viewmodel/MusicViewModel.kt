@@ -34,11 +34,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private var playlistObserverJob: Job? = null
     private var searchJob: Job? = null
+    private var suggestionJob: Job? = null
 
     init {
+        loadRecentSearches()
         checkFirstLaunchDeveloperSupport()
         observeRepositoryData()
         observeAudioEngine()
+    }
+
+    private fun loadRecentSearches() {
+        val raw = sharedPrefs.getString("recent_music_searches", "").orEmpty()
+        val list = raw.split("\n").map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+        _uiState.update { it.copy(recentSearches = list) }
+    }
+
+    private fun persistRecentSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return
+        val updated = (listOf(trimmed) + _uiState.value.recentSearches.filterNot {
+            it.equals(trimmed, ignoreCase = true)
+        }).take(10)
+        _uiState.update { it.copy(recentSearches = updated) }
+        sharedPrefs.edit().putString("recent_music_searches", updated.joinToString("\n")).apply()
     }
 
     private fun checkFirstLaunchDeveloperSupport() {
@@ -210,18 +228,114 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // --- Search & Filter ---
 
     fun onSearchQueryChanged(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+        _uiState.update { it.copy(searchQuery = query, searchErrorMessage = null) }
         searchJob?.cancel()
+        suggestionJob?.cancel()
+
         if (query.isBlank()) {
-            _uiState.update { it.copy(searchResults = emptyList(), isSearchingOnline = false) }
+            _uiState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    searchSuggestions = emptyList(),
+                    isSearchingOnline = false,
+                    searchErrorMessage = null
+                )
+            }
             return
         }
+
+        suggestionJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(120)
+            val suggestions = com.example.data.remote.OnlineMusicSearchClient.fetchSearchSuggestions(query)
+            _uiState.update { it.copy(searchSuggestions = suggestions) }
+        }
+
         searchJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSearchingOnline = true) }
-            // Small debounce to avoid flooding network on rapid typing
-            kotlinx.coroutines.delay(350)
-            val results = repository.searchOnlineAndLocal(query)
-            _uiState.update { it.copy(searchResults = results, isSearchingOnline = false) }
+            val instant = repository.getInstantSearchMatches(query, _uiState.value.searchFilter)
+            _uiState.update {
+                it.copy(
+                    searchResults = if (instant.isNotEmpty()) instant else it.searchResults.filter { t ->
+                        t.title.contains(query, ignoreCase = true) || t.artist.contains(query, ignoreCase = true)
+                    },
+                    isSearchingOnline = true
+                )
+            }
+            kotlinx.coroutines.delay(150)
+            executeSearch(query, _uiState.value.searchFilter)
+        }
+    }
+
+    fun submitSearch(query: String, saveHistory: Boolean = true) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            onSearchQueryChanged("")
+            return
+        }
+        searchJob?.cancel()
+        suggestionJob?.cancel()
+        _uiState.update {
+            it.copy(
+                searchQuery = trimmed,
+                isSearchingOnline = true,
+                searchErrorMessage = null,
+                searchSuggestions = emptyList()
+            )
+        }
+        if (saveHistory) {
+            persistRecentSearch(trimmed)
+        }
+        searchJob = viewModelScope.launch {
+            val instant = repository.getInstantSearchMatches(trimmed, _uiState.value.searchFilter)
+            if (instant.isNotEmpty()) {
+                _uiState.update { it.copy(searchResults = instant) }
+            }
+            executeSearch(trimmed, _uiState.value.searchFilter)
+        }
+    }
+
+    fun onSearchFilterChanged(filter: com.example.data.remote.SearchFilterType) {
+        _uiState.update { it.copy(searchFilter = filter) }
+        val currentQuery = _uiState.value.searchQuery.trim()
+        if (currentQuery.isNotBlank()) {
+            searchJob?.cancel()
+            _uiState.update { it.copy(isSearchingOnline = true, searchErrorMessage = null) }
+            searchJob = viewModelScope.launch {
+                executeSearch(currentQuery, filter)
+            }
+        }
+    }
+
+    fun removeRecentSearch(query: String) {
+        val updated = _uiState.value.recentSearches.filterNot { it == query }
+        _uiState.update { it.copy(recentSearches = updated) }
+        sharedPrefs.edit().putString("recent_music_searches", updated.joinToString("\n")).apply()
+    }
+
+    fun clearRecentSearches() {
+        _uiState.update { it.copy(recentSearches = emptyList()) }
+        sharedPrefs.edit().remove("recent_music_searches").apply()
+    }
+
+    private suspend fun executeSearch(query: String, filter: com.example.data.remote.SearchFilterType) {
+        try {
+            repository.searchOnlineAndLocalFlow(query, filter).collect { results ->
+                _uiState.update {
+                    it.copy(
+                        searchResults = results,
+                        searchErrorMessage = null
+                    )
+                }
+            }
+            _uiState.update { it.copy(isSearchingOnline = false) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    isSearchingOnline = false,
+                    searchErrorMessage = e.localizedMessage ?: "Gagal mencari lagu. Silakan coba lagi."
+                )
+            }
         }
     }
 
@@ -232,6 +346,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         val queue = fromQueue ?: (if (_uiState.value.searchResults.isNotEmpty()) _uiState.value.searchResults else _uiState.value.tracks)
         playerEngine.setQueue(queue, track.id)
+    }
+
+    fun replayFromBeginning() {
+        playerEngine.replayFromBeginning()
     }
 
     fun setSelectedGenre(genre: String?) {
@@ -408,7 +526,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun generateAiDjRecommendations() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isAiDjGenerating = true) }
+            _uiState.update { it.copy(isAiDjGenerating = true, aiDjErrorMessage = null) }
             val result = GeminiClient.generateAiDjRecommendations(
                 moodVibe = _uiState.value.selectedAiMood,
                 favoriteGenres = listOf("Pop Indo", "Synthwave", "Indie Folk"),
@@ -419,14 +537,18 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isAiDjGenerating = false,
                         aiDjResult = sessionResult,
+                        aiDjErrorMessage = null,
                         snackbarMessage = "Harmoniq AI DJ selesai meracik tracklist spesial!"
                     )
                 }
-            }.onFailure {
+            }.onFailure { error ->
+                val message = error.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Gagal terhubung ke Harmoniq AI DJ. Periksa koneksi internet dan coba lagi."
                 _uiState.update {
                     it.copy(
                         isAiDjGenerating = false,
-                        snackbarMessage = "Gagal memuat AI DJ. Menampilkan kurasi alternatif."
+                        aiDjErrorMessage = message,
+                        snackbarMessage = message
                     )
                 }
             }
@@ -473,12 +595,24 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun loadSongInsight() {
         val current = _uiState.value.currentTrack ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isInsightLoading = true) }
+            _uiState.update { it.copy(isInsightLoading = true, songInsightErrorMessage = null) }
             val insightResult = GeminiClient.analyzeSongInsight(current.title, current.artist)
             insightResult.onSuccess { insight ->
-                _uiState.update { it.copy(activeSongInsight = insight, isInsightLoading = false) }
-            }.onFailure {
-                _uiState.update { it.copy(isInsightLoading = false) }
+                _uiState.update {
+                    it.copy(
+                        activeSongInsight = insight,
+                        isInsightLoading = false,
+                        songInsightErrorMessage = null
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update {
+                    it.copy(
+                        isInsightLoading = false,
+                        songInsightErrorMessage = error.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "Gagal memuat analisis AI untuk lagu ini."
+                    )
+                }
             }
         }
     }

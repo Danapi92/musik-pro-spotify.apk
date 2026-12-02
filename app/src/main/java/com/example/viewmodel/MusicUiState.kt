@@ -19,6 +19,10 @@ data class MusicUiState(
     val searchQuery: String = "",
     val searchResults: List<Track> = emptyList(),
     val isSearchingOnline: Boolean = false,
+    val searchFilter: com.example.data.remote.SearchFilterType = com.example.data.remote.SearchFilterType.ALL,
+    val searchSuggestions: List<String> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
+    val searchErrorMessage: String? = null,
     val isOfflineModeOnly: Boolean = false,
     val selectedGenre: String? = null,
 
@@ -45,10 +49,12 @@ data class MusicUiState(
     // AI DJ State
     val isAiDjGenerating: Boolean = false,
     val aiDjResult: AiDjSessionResult? = null,
+    val aiDjErrorMessage: String? = null,
     val selectedAiMood: String = "Santai Chill Senja",
     val aiCustomPrompt: String = "",
     val activeSongInsight: AiSongInsight? = null,
     val isInsightLoading: Boolean = false,
+    val songInsightErrorMessage: String? = null,
 
     // Dialogs / Sheet States
     val showCreatePlaylistDialog: Boolean = false,
